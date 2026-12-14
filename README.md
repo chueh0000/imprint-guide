@@ -113,11 +113,14 @@ $$\theta_x = \operatorname{atan2}\left(a_y, \sqrt{a_x^2 + a_z^2}\right), \quad \
 
 ```text
 imprint-guide/
+├── docs/        # 團隊內部組裝、配線與原理實作手冊（GitHub Pages 靜態頁面）
 ├── firmware/    # ESP32-C3 韌體（HX711 獨立輪詢、MPU6050 I2C、CSV 串流與 Tare/Zero 指令）
 ├── web/         # 互動導覽網頁（Web Serial、Mock/CSV 回放模式、故宮本地圖資、方向性虛擬印文渲染、CSV 匯出）
 ├── hardware/    # 3D 列印 CAD/STL 檔、對位印卡（含 Fiducial 標記）與接線圖
 └── analysis/    # Python 分析腳本（砝碼校正、CoP 格點誤差、印文色度分割 Ground Truth、迴歸與統計檢定）
 ```
+
+> 🔧 **團隊組裝與配線手冊（GitHub Pages）**：硬體上電前預檢、Load Cell 與 ESP32-C3 互動接線圖、各步驟原理說明與驗收清單位於 [`docs/index.html`](docs/index.html)（部署後網址：`https://chueh0000.github.io/imprint-guide/`，本地預覽可執行 `python3 -m http.server 8080 --directory docs`）。
 
 ---
 

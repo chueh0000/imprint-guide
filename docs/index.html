@@ -1,0 +1,1168 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>印記流傳 — 團隊硬體配線、韌體與驗證實作手冊</title>
+  <meta name="description" content="BME 5014 第 13 組內部開發手冊：ESP32-C3 SuperMini、三點荷重元 HX711、MPU6050 配線、原理說明與驗收流程。">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳至主要內容</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <p class="eyebrow">
+        <span class="eyebrow-badge">內部工程手冊 · Internal Build Manual</span>
+        <span>BME 5014 期末專題 ｜ C群：博物館應用 ｜ 第 13 組</span>
+      </p>
+      <h1>印記流傳：系統組裝、配線與驗證實作指南</h1>
+      <p class="lead">
+        本頁供組員（愷恒、原禎、符智、中豪）按步驟完成硬體電氣預檢、Load Cell 與 ESP32-C3 配線、機構對位、韌體燒錄、砝碼校正及影像驗證。每一步均附<strong>「原理與目的」</strong>與<strong>「驗收檢查點」</strong>，確保我們清楚每條線與每行設定背後的作用。
+      </p>
+      <ul class="spec-strip" aria-label="核心硬體與通訊規格摘要">
+        <li class="spec-pill"><strong>MCU</strong> ESP32-C3 SuperMini（GPIO 僅耐 3.3V）</li>
+        <li class="spec-pill"><strong>力道</strong> 3× JS62H 10kg + 3× HX711（獨立 SCK）</li>
+        <li class="spec-pill"><strong>姿態</strong> GY-521 MPU6050（5V 轉板載 3.3V LDO）</li>
+        <li class="spec-pill"><strong>通訊</strong> USB CDC 115200 CSV ↔ Web Serial</li>
+      </ul>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="sidebar" aria-label="實作進度與步驟導覽">
+      <div class="progress-box">
+        <div class="progress-header">
+          <label for="overall-progress">組裝驗收進度</label>
+          <span id="progress-count" class="progress-count">0 / 26</span>
+        </div>
+        <progress id="overall-progress" class="build-progress" value="0" max="26"></progress>
+      </div>
+
+      <p class="toc-heading" id="toc-label">實作步驟（依序執行）</p>
+      <nav aria-labelledby="toc-label">
+        <ol class="toc-list">
+          <li><a class="toc-link" href="#step-01"><span class="toc-step-num">01</span><span>單片電氣預檢（三用電錶）</span></a></li>
+          <li><a class="toc-link" href="#step-02"><span class="toc-step-num">02</span><span>Load Cell 電橋與 HX711 配線</span></a></li>
+          <li><a class="toc-link" href="#step-03"><span class="toc-step-num">03</span><span>ESP32-C3 系統總接線圖</span></a></li>
+          <li><a class="toc-link" href="#step-04"><span class="toc-step-num">04</span><span>靜定印台機構與無摩擦印卡</span></a></li>
+          <li><a class="toc-link" href="#step-05"><span class="toc-step-num">05</span><span>韌體燒錄與 CSV 序列協定</span></a></li>
+          <li><a class="toc-link" href="#step-06"><span class="toc-step-num">06</span><span>砝碼校正與 CoP 格點驗證</span></a></li>
+          <li><a class="toc-link" href="#step-07"><span class="toc-step-num">07</span><span>互動導覽網頁與本地伺服器</span></a></li>
+          <li><a class="toc-link" href="#step-08"><span class="toc-step-num">08</span><span>印文色度分割與品質模型</span></a></li>
+          <li><a class="toc-link" href="#step-09"><span class="toc-step-num">09</span><span>Phase 2：80 Hz 改焊與濾波</span></a></li>
+        </ol>
+      </nav>
+
+      <div class="sidebar-actions">
+        <button type="button" class="btn-ghost" commandfor="main-content" command="--toggle-all" aria-expanded="false">
+          <span class="expand">展開全部排錯</span>
+          <span class="collapse">收合全部排錯</span>
+        </button>
+        <button type="button" class="btn-ghost" id="reset-progress-btn">重設勾選</button>
+      </div>
+    </aside>
+
+    <main id="main-content" class="main-stream">
+      <div class="toolbar-bar">
+        <span>提示：勾選各步驟底部的驗收項目會自動儲存於瀏覽器；上電前請務必先完成 Step 01–03 檢查。</span>
+      </div>
+
+      <!-- ================================================================
+           STEP 01: Bench Electrical Pre-check
+           ================================================================ -->
+      <article class="step-card" id="step-01">
+        <div class="step-meta">
+          <span class="step-badge">STEP 01</span>
+          <span class="phase-tag">Phase 1 · 上電前必做</span>
+          <span class="owner-tag">主責：中豪、原禎</span>
+        </div>
+        <h2>單片電氣預檢（三用電錶量測）</h2>
+        <p class="step-goal">
+          在把任何模組接上 ESP32-C3 之前，先用三用電錶檢查 HX711 綠板接地缺陷、3.3V 激發電壓穩定度，以及 GY-521 的 I2C 電壓準位。
+        </p>
+
+        <div class="why-box">
+          <span class="why-title">原理與目的（Why This Step Matters）</span>
+          <ul>
+            <li><strong>保護 3.3V GPIO</strong>：ESP32-C3 的 I/O 腳位不具 5V 耐受度（絕對上限 3.6V），一旦外部模組把 <code>SDA</code>/<code>SCL</code> 或 <code>DOUT</code> 拉到 5V 會永久損壞晶片。</li>
+            <li><strong>抓出廉價 HX711 綠板常見瑕疵</strong>：市售 NT$ 33 綠板常把 <code>AVDD</code> 與 <code>DVDD</code> 並接，並透過板載電晶體與 1.25V 參考源嘗試將 <code>E+</code> 穩壓在 ~4.3V；改餵 <code>3V3</code> 時穩壓器處於壓降（Dropout）狀態，且部分批次 PCB 漏連了 <code>E-</code> 與 <code>GND</code> 銅箔，會導致讀值劇烈飄移與 60 Hz 市電雜訊。</li>
+            <li><strong>確認 GY-521 LDO 行為</strong>：GY-521 板載 3.3V 穩壓 IC（LDO），且 I2C 上拉電阻接在 LDO <strong>輸出側（3.3V）</strong>。因此 <code>VCC</code> 餵 <code>5V</code> 反而能讓 LDO 正常穩壓出乾淨的 3.3V，同時維持 <code>SDA</code>/<code>SCL</code> 在安全的 3.3V。</li>
+          </ul>
+        </div>
+
+        <h3>實作步驟</h3>
+        <ol>
+          <li><strong>檢查 USB-C 傳輸線</strong>：將空板 ESP32-C3 SuperMini 接上電腦，確認系統出現 <code>usbmodem</code>（macOS）或 <code>COMx</code>（Windows）裝置，排除「僅供電無資料線」的充電線。</li>
+          <li><strong>量測 3 片 HX711 的 <code>E-</code> 與 <code>GND</code> 導通</strong>：三用電錶切至蜂鳴／歐姆檔，逐片量測左排 <code>E-</code> 焊盤與右排 <code>GND</code> 焊盤。若阻值並非接近 <code>0 Ω</code>（開路），請直接在板背以焊錫或短跳線將 <code>E-</code> 與 <code>GND</code> 短接。</li>
+          <li><strong>單獨測試 GY-521 I2C 電壓</strong>：先<strong>不要</strong>接 <code>SDA</code>/<code>SCL</code> 到 ESP32-C3，僅將 GY-521 的 <code>VCC</code> 接 ESP32-C3 的 <code>5V</code>、<code>GND</code> 接 <code>GND</code>，量測 GY-521 上閒置的 <code>SDA</code> 與 <code>SCL</code> 對地電壓，確認約為 <code>3.25V–3.35V</code>。</li>
+          <li><strong>單片 HX711 <code>3V3</code> 激發電壓確認</strong>：將一片 HX711 <code>VCC</code> 接 <code>3V3</code>、<code>GND</code> 接 <code>GND</code>（確保未休眠，<code>SCK</code> 接地或低電位），量測 <code>E+</code> 對 <code>E-</code> 電壓（預期約 <code>2.7V–3.2V</code> 且數值穩定不跳動）。</li>
+        </ol>
+
+        <details class="troubleshoot">
+          <summary>排錯提示：如果 HX711 在 3V3 下讀值雜訊過大怎麼辦？</summary>
+          <div class="troubleshoot-body">
+            <p>若後續發現 <code>3V3</code> 供電下靜態標準差超過數百 counts，有兩種解法：（1）在每片 HX711 的 <code>VCC</code>–<code>GND</code> 就近並聯一顆 <code>10 µF–100 µF</code> 電解電容與 <code>0.1 µF</code> 陶瓷電容濾除主控板電源漣波；（2）將 HX711 改接 <code>5V</code> 讓板載 4.3V 類比穩壓正常運作，但<strong>必須</strong>在 3 條 <code>DOUT</code> 與 <code>SCK</code> 加上雙向 3.3V↔5V 準位轉換模組（或 <code>DOUT</code> 以 <code>10kΩ / 20kΩ</code> 分壓至 3.3V）。</p>
+          </div>
+        </details>
+
+        <div class="verify-box">
+          <span class="verify-title">驗收檢查點（Pass Criteria）</span>
+          <ul class="check-list">
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s1-usb"><span>ESP32-C3 SuperMini 接上電腦可正常辨識出 USB 序列埠。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s1-hx-gnd"><span>3 片 HX711 的 <code>E-</code> 與 <code>GND</code> 均確認導通（<code>&lt; 1 Ω</code>），並已用奇異筆編號 <code>#1</code>、<code>#2</code>、<code>#3</code>。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s1-mpu-3v3"><span>GY-521 接 <code>5V</code> 時，電錶實測閒置 <code>SDA</code>、<code>SCL</code> 電壓為 <code>~3.3V</code>（絕不超過 <code>3.6V</code>）。</span></label>
+            </li>
+          </ul>
+        </div>
+      </article>
+
+      <!-- ================================================================
+           STEP 02: Load Cell Wheatstone Bridge Wiring
+           ================================================================ -->
+      <article class="step-card" id="step-02">
+        <div class="step-meta">
+          <span class="step-badge">STEP 02</span>
+          <span class="phase-tag">Phase 1 · 感測前端焊接</span>
+          <span class="owner-tag">主責：原禎、中豪</span>
+        </div>
+        <h2>Load Cell 電橋與 HX711 焊接配線</h2>
+        <p class="step-goal">
+          將 3 顆 JS62H 10kg 全橋荷重元的四芯線（紅、黑、白、綠）分別焊接至對應編號的 HX711 模組前端（<code>E+</code>、<code>E-</code>、<code>A-</code>、<code>A+</code>）。
+        </p>
+
+        <div class="why-box">
+          <span class="why-title">原理與目的（Why This Step Matters）</span>
+          <ul>
+            <li><strong>全橋惠斯登電橋（Full Wheatstone Bridge）</strong>：每顆雙彎樑荷重元內部貼有 4 片應變規（2 片受拉阻值上升、2 片受壓阻值下降）構成四臂電橋。<code>E+</code>/<code>E-</code> 提供橋式激發電壓；當印章下壓使鋁樑微幅撓曲時，<code>A+</code>/<code>A-</code> 之間會產生與外力成正比的微伏～毫伏級差動電壓（約 <code>1 mV/V</code>，即 3V 激發下滿載僅 <code>~3 mV</code>）。</li>
+            <li><strong>為何只接 A 通道（不接 <code>B+</code>/<code>B-</code>）</strong>：HX711 的 A 通道支援 <code>128×</code> 可程式增益放大（對應 ±20 mV 滿刻度），而 B 通道固定僅 <code>32×</code> 增益。接在 <code>A+</code>/<code>A-</code> 才能發揮 24-bit 解析度。</li>
+            <li><strong>錯線影響判斷</strong>：若 <code>A+</code>（綠）與 <code>A-</code>（白）接反，下壓時讀數會變成<strong>負向減少</strong>（可在韌體乘 <code>-1</code> 或對調線）；但若把激發線（紅／黑）與訊號線（綠／白）混接，電橋失衡會直接讓 ADC 飽和鎖死。</li>
+          </ul>
+        </div>
+
+        <div tabindex="0" role="region" aria-labelledby="bridge-table-caption" class="table-wrapper">
+          <table style="--label-2: 'HX711 焊盤'; --label-3: '電氣角色'; --label-4: '歐姆檔自我檢查';">
+            <caption id="bridge-table-caption">表 2-1：JS62H 10kg Load Cell 四芯線對 HX711 接線定義（每組皆同，共 3 組）</caption>
+            <thead>
+              <tr>
+                <th scope="col">Load Cell 線色</th>
+                <th scope="col">HX711 焊盤</th>
+                <th scope="col">電氣角色</th>
+                <th scope="col">歐姆檔自我檢查（未焊接前量線端）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><span class="wire-tag"><span class="swatch swatch-red" aria-hidden="true"></span>紅 Red</span></th>
+                <td><code>E+</code></td>
+                <td>電橋正激發電源（Excitation +）</td>
+                <td>紅 ↔ 黑：約 <code>1000 Ω ± 10%</code>（輸入阻抗）</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="wire-tag"><span class="swatch swatch-black" aria-hidden="true"></span>黑 Black</span></th>
+                <td><code>E-</code></td>
+                <td>電橋負激發／參考地（Excitation -）</td>
+                <td>任一色線對鋁合金本體：應為開路（<code>OL</code>）</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="wire-tag"><span class="swatch swatch-white" aria-hidden="true"></span>白 White</span></th>
+                <td><code>A-</code></td>
+                <td>差動訊號負端（Signal -，Gain 128）</td>
+                <td>綠 ↔ 白：約 <code>1000 Ω ± 10%</code>（輸出阻抗）</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="wire-tag"><span class="swatch swatch-green" aria-hidden="true"></span>綠 Green</span></th>
+                <td><code>A+</code></td>
+                <td>差動訊號正端（Signal +，Gain 128）</td>
+                <td>紅／黑 任一對 綠／白：約 <code>750 Ω</code>（對稱半橋）</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>實作步驟</h3>
+        <ol>
+          <li><strong>焊前阻值確認</strong>：若廠商線色批次不同，以表 2-1 的電阻關係為準（阻值較大且相等的兩對分別為激發對與訊號對，任意鄰邊四組阻值皆相等）。</li>
+          <li><strong>縮短並雙絞微弱類比線</strong>：Load Cell 到 HX711 之間屬於微伏級高阻抗類比訊號，線長裁切至機構所需最短距離，並將「紅＋黑」互絞、「綠＋白」互絞以抵銷電磁干擾。</li>
+          <li><strong>套熱縮套管並焊接</strong>：依序焊上 <code>E+</code>、<code>E-</code>、<code>A-</code>、<code>A+</code>，確認焊點無冷焊與相鄰錫球短路；<code>B-</code> 與 <code>B+</code> 保持空接。</li>
+        </ol>
+
+        <div class="verify-box">
+          <span class="verify-title">驗收檢查點（Pass Criteria）</span>
+          <ul class="check-list">
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s2-ohm"><span>3 顆 Load Cell 焊前均以歐姆檔確認電橋對稱無斷線。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s2-solder"><span>3 組 <code>紅→E+</code>、<code>黑→E-</code>、<code>白→A-</code>、<code>綠→A+</code> 焊接牢固且相鄰焊點無短路。</span></label>
+            </li>
+          </ul>
+        </div>
+      </article>
+
+      <!-- ================================================================
+           STEP 03: ESP32-C3 Full System Wiring & Interactive Schematic
+           ================================================================ -->
+      <article class="step-card wiring-scope" id="step-03" data-filter="all">
+        <div class="step-meta">
+          <span class="step-badge">STEP 03</span>
+          <span class="phase-tag">Phase 1 · 主控總接線</span>
+          <span class="owner-tag">主責：中豪</span>
+        </div>
+        <h2>ESP32-C3 SuperMini 系統總接線</h2>
+        <p class="step-goal">
+          將 3 片 HX711（獨立時脈）與印章上的 GY-521（MPU6050）連接至 ESP32-C3 SuperMini，避開所有開機決定腳位（Strapping Pins）。
+        </p>
+
+        <div class="why-box">
+          <span class="why-title">原理與目的（Why This Step Matters）</span>
+          <ul>
+            <li><strong>為何改用 3 支獨立 <code>SCK</code>（<code>GPIO 10 / 6 / 7</code>）而非共用 <code>SCK</code>？</strong> 每片 HX711 依靠內部獨立 RC 振盪器運作（頻率誤差 ±5–10%），三片轉換完成時間會不斷相對漂移。若共用 <code>SCK</code> 並等待三片 <code>DOUT</code> 同時變低，會因拍頻造成週期性漏幀，且任一路鬆脫就會卡死整個迴圈。獨立 <code>SCK</code> 讓每路就緒即讀、互不阻塞。</li>
+            <li><strong>為何嚴格避開 <code>GPIO 2</code>、<code>GPIO 8</code>、<code>GPIO 9</code>？</strong> 這三支是 ESP32-C3 的 Strapping Pins，晶片上電瞬間會讀取它們的高低電位決定進入正常 SPI 開機或燒錄模式；外部模組若在開機瞬間拉低 <code>GPIO 8</code> 或 <code>GPIO 9</code>，板子會直接無法開機。</li>
+            <li><strong>為何印章連接線必須用極軟矽膠線？</strong> 一般杜邦線銅芯硬、抗彎矩大，蓋印時線材回彈力會直接施力於印章與印台，同時污染傾角與 CoP 量測。請用 <code>28–30 AWG</code> 特軟矽膠線製作 4 芯線束（<code>5V</code>、<code>GND</code>、<code>SDA</code>、<code>SCL</code>）。</li>
+          </ul>
+        </div>
+
+        <div class="callout callout-danger">
+          <strong>上電前紅線警告：</strong>（1）HX711 <code>VCC</code> 接 <code>3V3</code>（勿直接餵 <code>5V</code>，否則 <code>DOUT</code> 輸出 5V 會燒毀 ESP32-C3 GPIO）；（2）GY-521 <code>VCC</code> 接 <code>5V</code>（經板載 LDO 轉 3.3V）；（3）絕對不要把任何線插到 <code>GPIO 2</code>、<code>GPIO 8</code>、<code>GPIO 9</code>。
+        </div>
+
+        <!-- Interactive SVG Wiring Schematic -->
+        <figure class="diagram-figure">
+          <div class="wire-filter-bar" role="toolbar" aria-label="篩選接線圖訊號群組">
+            <span class="wire-filter-label">高亮檢視線路：</span>
+            <button type="button" class="filter-pill" data-wire-filter="all" aria-pressed="true">全部線路</button>
+            <button type="button" class="filter-pill" data-wire-filter="power" aria-pressed="false">電源 (3V3 / 5V / GND)</button>
+            <button type="button" class="filter-pill" data-wire-filter="bridge" aria-pressed="false">Load Cell 四線電橋</button>
+            <button type="button" class="filter-pill" data-wire-filter="hx1" aria-pressed="false">HX711 #1</button>
+            <button type="button" class="filter-pill" data-wire-filter="hx2" aria-pressed="false">HX711 #2</button>
+            <button type="button" class="filter-pill" data-wire-filter="hx3" aria-pressed="false">HX711 #3</button>
+            <button type="button" class="filter-pill" data-wire-filter="i2c" aria-pressed="false">MPU6050 (I2C)</button>
+          </div>
+
+          <div class="schematic-scroll">
+            <svg class="schematic-svg" viewBox="0 0 880 540" role="img" aria-labelledby="wiring-svg-title wiring-svg-desc">
+              <title id="wiring-svg-title">ESP32-C3 SuperMini、三路 HX711 與 GY-521 MPU6050 完整系統接線圖</title>
+              <desc id="wiring-svg-desc">左側為三顆 10kg Load Cell 接至三片 HX711 的 E+、E-、A-、A+；HX711 #1 至 #3 的 VCC 共接 3V3、GND 共地，DOUT 與獨立 SCK 分別接至 ESP32-C3 的 GPIO 0/10、GPIO 1/6、GPIO 3/7；下方印章內 GY-521 的 VCC 接 5V、GND 共地、SDA 接 GPIO 4、SCL 接 GPIO 5。</desc>
+
+              <!-- Background subtle column headers -->
+              <text x="102" y="20" text-anchor="middle" font-size="11" font-weight="600" fill="#6b7280">感測元件 (Sensors)</text>
+              <text x="350" y="20" text-anchor="middle" font-size="11" font-weight="600" fill="#6b7280">訊號調理／IMU 模組</text>
+              <text x="732" y="20" text-anchor="middle" font-size="11" font-weight="600" fill="#6b7280">主控板 (MCU)</text>
+
+              <!-- ==================== COLUMN 1: LOAD CELLS & STAMP ==================== -->
+              <!-- Load Cell #1 -->
+              <g data-net="bridge hx1">
+                <rect x="20" y="32" width="165" height="98" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+                <text x="32" y="52" font-size="12.5" font-weight="700" fill="#111827">Load Cell #1</text>
+                <text x="32" y="68" font-size="10.5" fill="#6b7280">JS62H 10kg · 頂點 P1 (0°)</text>
+                <text x="177" y="61" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#dc2626">紅 E+</text>
+                <text x="177" y="79" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#1f2937">黑 E-</text>
+                <text x="177" y="97" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#64748b">白 A-</text>
+                <text x="177" y="115" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#15803d">綠 A+</text>
+              </g>
+
+              <!-- Load Cell #2 -->
+              <g data-net="bridge hx2">
+                <rect x="20" y="156" width="165" height="98" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+                <text x="32" y="176" font-size="12.5" font-weight="700" fill="#111827">Load Cell #2</text>
+                <text x="32" y="192" font-size="10.5" fill="#6b7280">JS62H 10kg · 頂點 P2 (120°)</text>
+                <text x="177" y="185" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#dc2626">紅 E+</text>
+                <text x="177" y="203" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#1f2937">黑 E-</text>
+                <text x="177" y="221" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#64748b">白 A-</text>
+                <text x="177" y="239" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#15803d">綠 A+</text>
+              </g>
+
+              <!-- Load Cell #3 -->
+              <g data-net="bridge hx3">
+                <rect x="20" y="280" width="165" height="98" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+                <text x="32" y="300" font-size="12.5" font-weight="700" fill="#111827">Load Cell #3</text>
+                <text x="32" y="316" font-size="10.5" fill="#6b7280">JS62H 10kg · 頂點 P3 (240°)</text>
+                <text x="177" y="309" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#dc2626">紅 E+</text>
+                <text x="177" y="327" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#1f2937">黑 E-</text>
+                <text x="177" y="345" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#64748b">白 A-</text>
+                <text x="177" y="363" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#15803d">綠 A+</text>
+              </g>
+
+              <!-- Stamp Mechanical Note Box -->
+              <g data-net="i2c">
+                <rect x="20" y="410" width="165" height="106" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-dasharray="4 3" stroke-width="1.5"/>
+                <text x="32" y="434" font-size="12" font-weight="700" fill="#111827">印章握蓋組件</text>
+                <text x="32" y="454" font-size="10.5" fill="#4b5563">· 正面標記朝印台 +Y</text>
+                <text x="32" y="472" font-size="10.5" fill="#4b5563">· 28–30 AWG 軟矽膠線</text>
+                <text x="32" y="490" font-size="10.5" fill="#4b5563">· 出線處加束帶應力消除</text>
+                <line x1="185" y1="463" x2="255" y2="463" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="3 3"/>
+              </g>
+
+              <!-- ==================== BRIDGE WIRES (COL 1 -> COL 2) ==================== -->
+              <!-- Bridge #1 -->
+              <g data-net="bridge hx1" stroke-width="2" fill="none">
+                <line x1="185" y1="58" x2="255" y2="58" stroke="#dc2626"/>
+                <line x1="185" y1="76" x2="255" y2="76" stroke="#1f2937"/>
+                <line x1="185" y1="94" x2="255" y2="94" stroke="#94a3b8" stroke-dasharray="4 2"/>
+                <line x1="185" y1="112" x2="255" y2="112" stroke="#16a34a"/>
+              </g>
+              <!-- Bridge #2 -->
+              <g data-net="bridge hx2" stroke-width="2" fill="none">
+                <line x1="185" y1="182" x2="255" y2="182" stroke="#dc2626"/>
+                <line x1="185" y1="200" x2="255" y2="200" stroke="#1f2937"/>
+                <line x1="185" y1="218" x2="255" y2="218" stroke="#94a3b8" stroke-dasharray="4 2"/>
+                <line x1="185" y1="236" x2="255" y2="236" stroke="#16a34a"/>
+              </g>
+              <!-- Bridge #3 -->
+              <g data-net="bridge hx3" stroke-width="2" fill="none">
+                <line x1="185" y1="306" x2="255" y2="306" stroke="#dc2626"/>
+                <line x1="185" y1="324" x2="255" y2="324" stroke="#1f2937"/>
+                <line x1="185" y1="342" x2="255" y2="342" stroke="#94a3b8" stroke-dasharray="4 2"/>
+                <line x1="185" y1="360" x2="255" y2="360" stroke="#16a34a"/>
+              </g>
+
+              <!-- ==================== COLUMN 2: 3x HX711 & GY-521 ==================== -->
+              <!-- HX711 #1 -->
+              <g data-net="hx1 power bridge">
+                <rect x="255" y="32" width="190" height="98" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.75"/>
+                <text x="350" y="49" text-anchor="middle" font-size="12" font-weight="700" fill="#1e3a8a">HX711 #1 (24-bit ADC)</text>
+                <text x="264" y="61" font-family="monospace" font-size="10.5" fill="#374151">E+</text>
+                <text x="264" y="79" font-family="monospace" font-size="10.5" fill="#374151">E-</text>
+                <text x="264" y="97" font-family="monospace" font-size="10.5" fill="#374151">A-</text>
+                <text x="264" y="115" font-family="monospace" font-size="10.5" fill="#374151">A+</text>
+                <text x="436" y="61" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#d97706">VCC</text>
+                <text x="436" y="79" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#1f2937">GND</text>
+                <text x="436" y="97" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#2563eb">DOUT</text>
+                <text x="436" y="115" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#2563eb">SCK</text>
+              </g>
+
+              <!-- HX711 #2 -->
+              <g data-net="hx2 power bridge">
+                <rect x="255" y="156" width="190" height="98" rx="8" fill="#ffffff" stroke="#67e8f9" stroke-width="1.75"/>
+                <text x="350" y="173" text-anchor="middle" font-size="12" font-weight="700" fill="#155e75">HX711 #2 (24-bit ADC)</text>
+                <text x="264" y="185" font-family="monospace" font-size="10.5" fill="#374151">E+</text>
+                <text x="264" y="203" font-family="monospace" font-size="10.5" fill="#374151">E-</text>
+                <text x="264" y="221" font-family="monospace" font-size="10.5" fill="#374151">A-</text>
+                <text x="264" y="239" font-family="monospace" font-size="10.5" fill="#374151">A+</text>
+                <text x="436" y="185" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#d97706">VCC</text>
+                <text x="436" y="203" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#1f2937">GND</text>
+                <text x="436" y="221" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#0891b2">DOUT</text>
+                <text x="436" y="239" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#0891b2">SCK</text>
+              </g>
+
+              <!-- HX711 #3 -->
+              <g data-net="hx3 power bridge">
+                <rect x="255" y="280" width="190" height="98" rx="8" fill="#ffffff" stroke="#c4b5fd" stroke-width="1.75"/>
+                <text x="350" y="297" text-anchor="middle" font-size="12" font-weight="700" fill="#5b21b6">HX711 #3 (24-bit ADC)</text>
+                <text x="264" y="309" font-family="monospace" font-size="10.5" fill="#374151">E+</text>
+                <text x="264" y="327" font-family="monospace" font-size="10.5" fill="#374151">E-</text>
+                <text x="264" y="345" font-family="monospace" font-size="10.5" fill="#374151">A-</text>
+                <text x="264" y="363" font-family="monospace" font-size="10.5" fill="#374151">A+</text>
+                <text x="436" y="309" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#d97706">VCC</text>
+                <text x="436" y="327" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#1f2937">GND</text>
+                <text x="436" y="345" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#7c3aed">DOUT</text>
+                <text x="436" y="363" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#7c3aed">SCK</text>
+              </g>
+
+              <!-- GY-521 (MPU6050) -->
+              <g data-net="i2c power">
+                <rect x="255" y="410" width="190" height="106" rx="8" fill="#ffffff" stroke="#6ee7b7" stroke-width="1.75"/>
+                <text x="267" y="429" font-size="12" font-weight="700" fill="#065f46">GY-521 (MPU6050)</text>
+                <text x="267" y="446" font-size="10" fill="#6b7280">板載 LDO: 5V → 3.3V</text>
+                <text x="267" y="462" font-size="10" fill="#6b7280">I2C 位址: 0x68 (AD0=GND)</text>
+                <text x="436" y="441" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#dc2626">VCC</text>
+                <text x="436" y="461" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#1f2937">GND</text>
+                <text x="436" y="481" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#059669">SDA</text>
+                <text x="436" y="501" text-anchor="end" font-family="monospace" font-size="10.5" font-weight="600" fill="#059669">SCL</text>
+              </g>
+
+              <!-- ==================== ROUTING BUSES & SIGNAL TRACES (COL 2 -> COL 3) ==================== -->
+              <!-- 3V3 Power Bus (Amber) -->
+              <g data-net="power hx1 hx2 hx3" stroke="#d97706" stroke-width="2" fill="none">
+                <path d="M 445 58 L 610 58"/>
+                <path d="M 445 182 L 470 182 L 470 58"/>
+                <path d="M 445 306 L 470 306 L 470 182"/>
+                <circle cx="470" cy="58" r="3" fill="#d97706"/>
+                <circle cx="470" cy="182" r="3" fill="#d97706"/>
+              </g>
+
+              <!-- GND Common Bus (Charcoal) -->
+              <g data-net="power hx1 hx2 hx3 i2c" stroke="#1f2937" stroke-width="2" fill="none">
+                <path d="M 445 76 L 610 76"/>
+                <path d="M 445 200 L 488 200 L 488 76"/>
+                <path d="M 445 324 L 488 324 L 488 200"/>
+                <path d="M 445 458 L 488 458 L 488 324"/>
+                <circle cx="488" cy="76" r="3" fill="#1f2937"/>
+                <circle cx="488" cy="200" r="3" fill="#1f2937"/>
+                <circle cx="488" cy="324" r="3" fill="#1f2937"/>
+              </g>
+
+              <!-- HX711 #1 DOUT & SCK (Blue) -->
+              <g data-net="hx1" stroke="#2563eb" stroke-width="2" fill="none">
+                <path d="M 445 94 L 542 94 L 542 108 L 610 108"/>
+                <path d="M 445 112 L 524 112 L 524 130 L 610 130"/>
+              </g>
+
+              <!-- HX711 #2 DOUT & SCK (Cyan) -->
+              <g data-net="hx2" stroke="#0891b2" stroke-width="2" fill="none">
+                <path d="M 445 218 L 542 218 L 542 200 L 610 200"/>
+                <path d="M 445 236 L 558 236 L 558 222 L 610 222"/>
+              </g>
+
+              <!-- HX711 #3 DOUT & SCK (Violet) -->
+              <g data-net="hx3" stroke="#7c3aed" stroke-width="2" fill="none">
+                <path d="M 445 342 L 542 342 L 542 324 L 610 324"/>
+                <path d="M 445 360 L 558 360 L 558 346 L 610 346"/>
+              </g>
+
+              <!-- 5V to GY-521 (Red) -->
+              <g data-net="power i2c" stroke="#dc2626" stroke-width="2" fill="none">
+                <line x1="445" y1="438" x2="610" y2="438"/>
+              </g>
+
+              <!-- I2C SDA & SCL (Emerald) -->
+              <g data-net="i2c" stroke="#059669" stroke-width="2" fill="none">
+                <line x1="445" y1="478" x2="610" y2="478"/>
+                <line x1="445" y1="498" x2="610" y2="498"/>
+              </g>
+
+              <!-- ==================== COLUMN 3: ESP32-C3 SUPERMINI ==================== -->
+              <g>
+                <rect x="610" y="32" width="250" height="484" rx="10" fill="#ffffff" stroke="#1e293b" stroke-width="2"/>
+                <!-- USB-C Port badge -->
+                <rect x="695" y="24" width="80" height="16" rx="4" fill="#334155"/>
+                <text x="735" y="35" text-anchor="middle" font-family="monospace" font-size="9.5" font-weight="700" fill="#ffffff">USB-C (CDC)</text>
+
+                <text x="735" y="54" text-anchor="middle" font-size="13" font-weight="700" fill="#111827">ESP32-C3 SuperMini</text>
+
+                <!-- Left Header Pin Labels inside MCU -->
+                <g data-net="power hx1 hx2 hx3">
+                  <circle cx="610" cy="58" r="3.5" fill="#d97706"/>
+                  <text x="620" y="62" font-family="monospace" font-size="11" font-weight="700" fill="#b45309">3V3 (3.3V 輸出)</text>
+                </g>
+                <g data-net="power hx1 hx2 hx3 i2c">
+                  <circle cx="610" cy="76" r="3.5" fill="#1f2937"/>
+                  <text x="620" y="80" font-family="monospace" font-size="11" font-weight="700" fill="#111827">GND (共地)</text>
+                </g>
+
+                <g data-net="hx1">
+                  <circle cx="610" cy="108" r="3.5" fill="#2563eb"/>
+                  <text x="620" y="112" font-family="monospace" font-size="11" font-weight="700" fill="#1d4ed8">GPIO 0  ← DOUT1</text>
+                  <circle cx="610" cy="130" r="3.5" fill="#2563eb"/>
+                  <text x="620" y="134" font-family="monospace" font-size="11" font-weight="700" fill="#1d4ed8">GPIO 10 → SCK1</text>
+                </g>
+
+                <g data-net="hx2">
+                  <circle cx="610" cy="200" r="3.5" fill="#0891b2"/>
+                  <text x="620" y="204" font-family="monospace" font-size="11" font-weight="700" fill="#0e7490">GPIO 1  ← DOUT2</text>
+                  <circle cx="610" cy="222" r="3.5" fill="#0891b2"/>
+                  <text x="620" y="226" font-family="monospace" font-size="11" font-weight="700" fill="#0e7490">GPIO 6  → SCK2</text>
+                </g>
+
+                <g data-net="hx3">
+                  <circle cx="610" cy="324" r="3.5" fill="#7c3aed"/>
+                  <text x="620" y="328" font-family="monospace" font-size="11" font-weight="700" fill="#6d28d9">GPIO 3  ← DOUT3</text>
+                  <circle cx="610" cy="346" r="3.5" fill="#7c3aed"/>
+                  <text x="620" y="350" font-family="monospace" font-size="11" font-weight="700" fill="#6d28d9">GPIO 7  → SCK3</text>
+                </g>
+
+                <g data-net="power i2c">
+                  <circle cx="610" cy="438" r="3.5" fill="#dc2626"/>
+                  <text x="620" y="442" font-family="monospace" font-size="11" font-weight="700" fill="#b91c1c">5V (USB VBUS)</text>
+                </g>
+
+                <g data-net="i2c">
+                  <circle cx="610" cy="478" r="3.5" fill="#059669"/>
+                  <text x="620" y="482" font-family="monospace" font-size="11" font-weight="700" fill="#047857">GPIO 4  ↔ SDA</text>
+                  <circle cx="610" cy="498" r="3.5" fill="#059669"/>
+                  <text x="620" y="502" font-family="monospace" font-size="11" font-weight="700" fill="#047857">GPIO 5  → SCL</text>
+                </g>
+
+                <!-- Forbidden Strapping Pins Callout inside MCU -->
+                <rect x="624" y="248" width="222" height="54" rx="6" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.25"/>
+                <text x="634" y="266" font-size="10.5" font-weight="700" fill="#991b1b">勿接開機決定腳 (Strapping)</text>
+                <text x="634" y="283" font-family="monospace" font-size="10.5" fill="#b91c1c">✕ GPIO 2, GPIO 8, GPIO 9</text>
+                <text x="634" y="296" font-size="9.5" fill="#991b1b">（GPIO 8 亦為板載藍色 LED）</text>
+
+                <!-- Spare Pins info -->
+                <rect x="624" y="370" width="222" height="44" rx="6" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+                <text x="634" y="388" font-size="10" font-weight="600" fill="#475569">保留空腳（可擴充實體歸零鈕）</text>
+                <text x="634" y="404" font-family="monospace" font-size="10" fill="#64748b">GPIO 20 (RX), GPIO 21 (TX)</text>
+              </g>
+            </svg>
+          </div>
+          <figcaption>圖 3-1：點選上方按鈕可單獨高亮對應訊號群組，核對麵包板或洞洞板母座走線。</figcaption>
+        </figure>
+
+        <!-- Complete Pinout Mapping Table -->
+        <div tabindex="0" role="region" aria-labelledby="mcu-pin-caption" class="table-wrapper">
+          <table style="--label-2: '模組腳位'; --label-3: 'ESP32-C3 腳位'; --label-4: '電氣與程式說明';">
+            <caption id="mcu-pin-caption">表 3-1：ESP32-C3 SuperMini 腳位對照總表</caption>
+            <thead>
+              <tr>
+                <th scope="col">外部模組</th>
+                <th scope="col">模組腳位</th>
+                <th scope="col">ESP32-C3 腳位</th>
+                <th scope="col">電氣與程式說明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-net="power hx1 hx2 hx3">
+                <th scope="row">HX711 × 3</th>
+                <td><code>VCC</code> / <code>GND</code></td>
+                <td><code>3V3</code> / <code>GND</code></td>
+                <td>三片並聯供電；嚴禁將 HX711 接 5V 後直連 GPIO</td>
+              </tr>
+              <tr data-net="hx1">
+                <th scope="row">HX711 #1 (P1)</th>
+                <td><code>DOUT</code> / <code>SCK</code></td>
+                <td><code>GPIO 0</code> / <code>GPIO 10</code></td>
+                <td>感測點 #1（正前方頂點），獨立時脈輸出</td>
+              </tr>
+              <tr data-net="hx2">
+                <th scope="row">HX711 #2 (P2)</th>
+                <td><code>DOUT</code> / <code>SCK</code></td>
+                <td><code>GPIO 1</code> / <code>GPIO 6</code></td>
+                <td>感測點 #2（逆時針 120° 頂點），獨立時脈輸出</td>
+              </tr>
+              <tr data-net="hx3">
+                <th scope="row">HX711 #3 (P3)</th>
+                <td><code>DOUT</code> / <code>SCK</code></td>
+                <td><code>GPIO 3</code> / <code>GPIO 7</code></td>
+                <td>感測點 #3（逆時針 240° 頂點），獨立時脈輸出</td>
+              </tr>
+              <tr data-net="power i2c">
+                <th scope="row">GY-521 (MPU6050)</th>
+                <td><code>VCC</code> / <code>GND</code></td>
+                <td><code>5V</code> / <code>GND</code></td>
+                <td>經 GY-521 板載 LDO 降為 3.3V；<code>AD0</code> 保持預設對地（<code>0x68</code>）</td>
+              </tr>
+              <tr data-net="i2c">
+                <th scope="row">GY-521 (MPU6050)</th>
+                <td><code>SDA</code> / <code>SCL</code></td>
+                <td><code>GPIO 4</code> / <code>GPIO 5</code></td>
+                <td>韌體必須顯式呼叫 <code>Wire.begin(4, 5)</code> 指定腳位</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="verify-box">
+          <span class="verify-title">驗收檢查點（Pass Criteria）</span>
+          <ul class="check-list">
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s3-strapping"><span>確認 <code>GPIO 2</code>、<code>GPIO 8</code>、<code>GPIO 9</code> 完全空接。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s3-short"><span>插上 USB 前，以電錶量測 ESP32-C3 的 <code>3V3</code> 對 <code>GND</code>、<code>5V</code> 對 <code>GND</code> 均無短路。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s3-silicone"><span>印章端 GY-521 已換用 28–30 AWG 軟矽膠線並做好出線固定（拉扯線材不會直接扯動焊點）。</span></label>
+            </li>
+          </ul>
+        </div>
+      </article>
+
+      <!-- ================================================================
+           STEP 04: Mechanical Rig & Friction-Free Fiducial Alignment
+           ================================================================ -->
+      <article class="step-card" id="step-04">
+        <div class="step-meta">
+          <span class="step-badge">STEP 04</span>
+          <span class="phase-tag">Phase 1 · 機構組裝與座標統一</span>
+          <span class="owner-tag">主責：原禎、符智</span>
+        </div>
+        <h2>靜定印台機構組裝與無摩擦對位印卡</h2>
+        <p class="step-goal">
+          組裝 120° 正三角形荷重元支撐結構、補強上板與印章握蓋，並統一「印台座標系」與「印章 MPU6050 座標系」的正向（+Y）。
+        </p>
+
+        <div class="why-box">
+          <span class="why-title">原理與目的（Why This Step Matters）</span>
+          <ul>
+            <li><strong>三點靜定支撐（Statically Determinate）</strong>：平面外三點唯一決定一平面，靜力平衡方程式（<code>∑F<sub>z</sub> = F</code>、<code>∑M<sub>x</sub> = F·y<sub>c</sub></code>、<code>∑M<sub>y</sub> = −F·x<sub>c</sub></code>）有唯一解，不會像四腳磅秤因桌面或列印件微翹而出現一腳懸空、對角預壓失真。</li>
+            <li><strong>墊高凸台與上板剛性</strong>：雙彎樑荷重元固定端鎖底板、受力端鎖上板，中段應變區上下必須懸空 <code>≥ 1 mm</code> 才能自由產生 S 形微撓曲（觸底即讀數截斷）。上板需加厚肋條或嵌壓克力板，避免 PLA 受壓彎曲潛變。</li>
+            <li><strong>為何改用「對位印卡」而非「剛性印章圍框」？</strong> 若印章側面在蓋印時摩擦塑膠圍框，圍框會分擔垂直摩擦力並形成槓桿支點，使總力 <code>F</code>、CoP 與傾角全部失真。改用底板定位銷固定紙卡、紙卡上印十字準線與四角黑框標記（Fiducials），既零摩擦又能讓手機拍照自動做透視拉正。</li>
+            <li><strong>偏航角（Yaw）對齊是雙感測器交叉驗證的前提</strong>：MPU6050 沒有磁力計，無法得知印章在水平面轉了幾度。必須在印章正面標示箭頭對準印台 <code>+Y</code>，兩組座標軸才會重合。</li>
+          </ul>
+        </div>
+
+        <!-- Mechanical & Coordinate SVG Diagram -->
+        <figure class="diagram-figure">
+          <div class="schematic-scroll">
+            <svg class="schematic-svg" viewBox="0 0 760 270" role="img" aria-labelledby="mech-svg-title mech-svg-desc">
+              <title id="mech-svg-title">正三角形荷重元座標定義俯視圖與墊高凸台剖面圖</title>
+              <desc id="mech-svg-desc">左圖為俯視圖，中心為原點 (0,0)，P1 位於正上方 (0, R)，P2 位於左下 (-0.866R, -0.5R)，P3 位於右下 (+0.866R, -0.5R)，中央放置含四角定位標記與十字線之印卡；右圖為剖面圖，展示底板、下墊高凸台、雙彎樑荷重元懸空間隙、上墊高凸台、補強上板、軟印墊與印卡。</desc>
+
+              <!-- Left Panel: Top-down Coordinate Geometry -->
+              <rect x="16" y="14" width="340" height="242" rx="8" fill="#ffffff" stroke="#e5e7eb"/>
+              <text x="186" y="34" text-anchor="middle" font-size="12" font-weight="700" fill="#111827">俯視圖：印台座標系與三頂點 (外接圓半徑 R)</text>
+
+              <!-- Equilateral triangle -->
+              <polygon points="186,62 103,206 269,206" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3"/>
+
+              <!-- Axes through centroid (186, 158) -->
+              <line x1="86" y1="158" x2="288" y2="158" stroke="#cbd5e1" stroke-width="1.25"/>
+              <line x1="186" y1="232" x2="186" y2="50" stroke="#cbd5e1" stroke-width="1.25"/>
+              <text x="294" y="162" font-family="monospace" font-size="11" font-weight="700" fill="#334155">+X</text>
+              <text x="194" y="56" font-family="monospace" font-size="11" font-weight="700" fill="#334155">+Y (正前)</text>
+
+              <!-- Fiducial Paper Card at centroid -->
+              <rect x="148" y="120" width="76" height="76" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.25"/>
+              <!-- 4 corner fiducial squares -->
+              <rect x="152" y="124" width="8" height="8" fill="#111827"/>
+              <rect x="212" y="124" width="8" height="8" fill="#111827"/>
+              <rect x="152" y="184" width="8" height="8" fill="#111827"/>
+              <rect x="212" y="184" width="8" height="8" fill="#111827"/>
+              <!-- Stamp imprint target box -->
+              <rect x="168" y="140" width="36" height="36" fill="#fef2f2" stroke="#dc2626" stroke-width="1.25" stroke-dasharray="2 2"/>
+              <text x="186" y="162" text-anchor="middle" font-size="10" font-weight="700" fill="#b91c1c">印面</text>
+
+              <!-- 3 Load Cell Vertices -->
+              <circle cx="186" cy="62" r="7" fill="#2563eb"/>
+              <text x="198" y="68" font-family="monospace" font-size="10.5" font-weight="700" fill="#1d4ed8">P1 (0, R)</text>
+
+              <circle cx="103" cy="206" r="7" fill="#0891b2"/>
+              <text x="32" y="224" font-family="monospace" font-size="10" font-weight="700" fill="#0e7490">P2 (-0.866R, -0.5R)</text>
+
+              <circle cx="269" cy="206" r="7" fill="#7c3aed"/>
+              <text x="206" y="224" font-family="monospace" font-size="10" font-weight="700" fill="#6d28d9">P3 (+0.866R, -0.5R)</text>
+
+              <!-- Right Panel: Side Cross-Section -->
+              <rect x="374" y="14" width="370" height="242" rx="8" fill="#ffffff" stroke="#e5e7eb"/>
+              <text x="559" y="34" text-anchor="middle" font-size="12" font-weight="700" fill="#111827">剖面圖：單顆荷重元墊高凸台與撓曲間隙</text>
+
+              <!-- Base Plate -->
+              <rect x="404" y="212" width="310" height="18" rx="3" fill="#e2e8f0" stroke="#64748b"/>
+              <text x="559" y="225" text-anchor="middle" font-size="10" font-weight="600" fill="#334155">3D 列印底板 (Base Plate)</text>
+
+              <!-- Bottom Spacer Boss (Left fixed end) -->
+              <rect x="424" y="198" width="52" height="14" fill="#94a3b8"/>
+              <text x="450" y="244" text-anchor="middle" font-size="9.5" fill="#475569">下凸台鎖固端</text>
+
+              <!-- Load Cell Aluminum Bar -->
+              <rect x="418" y="172" width="210" height="26" rx="3" fill="#f8fafc" stroke="#334155" stroke-width="1.5"/>
+              <!-- Dual-bending strain gauge cutouts -->
+              <circle cx="510" cy="185" r="5" fill="#e2e8f0" stroke="#64748b"/>
+              <circle cx="536" cy="185" r="5" fill="#e2e8f0" stroke="#64748b"/>
+              <rect x="510" y="182" width="26" height="6" fill="#e2e8f0"/>
+              <text x="523" y="167" text-anchor="middle" font-size="9.5" font-weight="600" fill="#1e293b">應變規撓曲區</text>
+
+              <!-- Free Deflection Clearance annotation -->
+              <text x="565" y="208" font-size="9.5" font-weight="700" fill="#b91c1c">↑ 懸空間隙 ≥ 1.5 mm（嚴禁觸底）</text>
+
+              <!-- Top Spacer Boss (Right loading end) -->
+              <rect x="572" y="158" width="52" height="14" fill="#94a3b8"/>
+
+              <!-- Stiffened Top Plate + Soft Stamp Pad -->
+              <rect x="404" y="138" width="310" height="20" rx="3" fill="#dbeafe" stroke="#3b82f6"/>
+              <text x="559" y="152" text-anchor="middle" font-size="10" font-weight="600" fill="#1e3a8a">補強上板（含壓克力／肋條補強）</text>
+
+              <rect x="444" y="128" width="230" height="10" rx="2" fill="#fef3c7" stroke="#d97706"/>
+              <text x="684" y="136" font-size="9.5" fill="#92400e">軟印墊 + 印卡</text>
+
+              <!-- Stamp + Ergonomic Cap with GY-521 -->
+              <rect x="530" y="72" width="58" height="56" rx="4" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+              <text x="559" y="106" text-anchor="middle" font-size="10.5" font-weight="700" fill="#111827">閒章</text>
+              <rect x="524" y="54" width="70" height="20" rx="4" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+              <text x="559" y="68" text-anchor="middle" font-size="9.5" font-weight="700" fill="#065f46">握蓋 + GY-521</text>
+            </svg>
+          </div>
+          <figcaption>圖 4-1：請量測實作印台的外接圓半徑 <code>R</code>（單位 mm，中心至各顆荷重元受力螺絲中心距離），填入校正與網頁設定檔。</figcaption>
+        </figure>
+
+        <h3>實作步驟</h3>
+        <ol>
+          <li><strong>確認受力方向箭頭</strong>：每顆 JS62H 側面貼有箭頭貼紙，箭頭尖端必須<strong>朝下</strong>（安裝於受力懸臂端），固定端鎖在底板凸台上。</li>
+          <li><strong>預檢三點共面度</strong>：鎖上上板前，先將上板輕放於三顆荷重元上凸台，用手指輕敲三個頂點確認不會「翹翹板」晃動；若有間隙，以薄墊片（Washer / 鋁箔墊片）墊平再鎖緊 M4 螺絲，避免鎖緊瞬間把鋁樑拉出巨大內應力。</li>
+          <li><strong>統一 GY-521 軸向</strong>：將 GY-521 平貼固定於印章握蓋內，使晶片 <code>+X</code> 朝右、<code>+Y</code> 朝前（與印台 <code>+X</code>、<code>+Y</code> 一致）、<code>+Z</code> 朝上（靜止平放時 <code>a<sub>z</sub> ≈ +1g</code>），並在印章朝向使用者那一面貼上醒目「正面」標記。</li>
+        </ol>
+
+        <div class="verify-box">
+          <span class="verify-title">驗收檢查點（Pass Criteria）</span>
+          <ul class="check-list">
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s4-clearance"><span>以手重壓印台（~10 kgf）時，三顆荷重元懸臂端與底板之間仍有間隙、不會觸底。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s4-radius"><span>已實測並記錄中心至三受力點之精確半徑 <code>R</code>（mm）與三點座標 <code>(x<sub>i</sub>, y<sub>i</sub>)</code>。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s4-axes"><span>印章正面朝前對齊印台時，MPU6050 的 <code>+X, +Y, +Z</code> 與印台世界座標軸向一致。</span></label>
+            </li>
+          </ul>
+        </div>
+      </article>
+
+      <!-- ================================================================
+           STEP 05: ESP32-C3 Firmware & CSV Serial Protocol
+           ================================================================ -->
+      <article class="step-card" id="step-05">
+        <div class="step-meta">
+          <span class="step-badge">STEP 05</span>
+          <span class="phase-tag">Phase 1 · 韌體與通訊打通</span>
+          <span class="owner-tag">主責：中豪</span>
+        </div>
+        <h2>ESP32-C3 韌體燒錄與 CSV 序列協定</h2>
+        <p class="step-goal">
+          設定 Arduino IDE / PlatformIO 原生 USB CDC，燒錄三路獨立非阻塞 HX711 + 防當機 MPU6050 擷取韌體，驗證 <code>115200</code> baud CSV 串流與 <code>T</code> / <code>Z</code> 控制指令。
+        </p>
+
+        <div class="why-box">
+          <span class="why-title">原理與目的（Why This Step Matters）</span>
+          <ul>
+            <li><strong>為何必須開啟 <code>USB CDC On Boot: Enabled</code>？</strong> ESP32-C3 SuperMini 沒有外部 CH340/CP2102 轉接晶片，USB 腳位直接進晶片內部控制器。若未啟用此選項，<code>Serial.println()</code> 會導向實體 <code>TX/RX</code> 腳位，電腦與瀏覽器 Web Serial 將完全收不到任何資料！</li>
+            <li><strong>為何 <code>SCK</code> 拉高期間要用 <code>noInterrupts()</code> 包住？</strong> HX711 規格書規定只要 <code>SCK</code> 維持高電位超過 <code>60 µs</code>，晶片就會判定為進入省電休眠（Power-Down）。ESP32-C3 背景有 USB 與 FreeRTOS 中斷，若在 <code>SCK = HIGH</code> 瞬間被搶佔超過 60 µs，讀數會隨機歸零或爆衝。</li>
+            <li><strong>為何傳送原始／單通道 CSV 而非只傳算好的 CoP？</strong> 串流 <code>t_ms,f1,f2,f3,ax,ay,az,gx,gy,gz</code> 讓網頁端可直接存成 <code>.csv</code>。日後若想調整濾波參數、接觸門檻 <code>F<sub>th</sub></code> 或迴歸模型，直接用 Python 重跑舊 CSV 即可，不必重找受測者蓋印。</li>
+          </ul>
+        </div>
+
+        <h3>1. Arduino IDE 關鍵編譯設定</h3>
+        <ul>
+          <li><strong>Board</strong>：<code>ESP32C3 Dev Module</code>（需安裝 Espressif <code>arduino-esp32</code> 核心）</li>
+          <li><strong>USB CDC On Boot</strong>：<code>Enabled</code>（必開！）</li>
+          <li><strong>CPU Frequency</strong>：<code>160MHz (WiFi)</code>（專案不使用 Wi-Fi/BLE，程式內不初始化無線模組可大幅降低 <code>3V3</code> 電源突波雜訊）</li>
+        </ul>
+
+        <h3>2. 最小可運作參考韌體（<code>firmware/imprint_node.ino</code>）</h3>
+        <figure class="code-figure copyable">
+          <div class="code-header">
+            <figcaption id="fw-code-caption">firmware/imprint_node.ino — 獨立 SCK 非阻塞輪詢 + I2C 自動復原</figcaption>
+            <span class="copy">
+              <button type="button" class="copy-button" command="--copy" commandfor="fw-snippet" aria-label="複製 ESP32-C3 參考韌體程式碼">
+                <span class="icon" aria-hidden="true"></span>
+                <span>複製</span>
+              </button>
+              <span class="tip" role="status"></span>
+            </span>
+          </div>
+          <pre role="region" aria-labelledby="fw-code-caption" tabindex="0"><code id="fw-snippet">#include &lt;Arduino.h&gt;
+#include &lt;Wire.h&gt;
+
+// --- Pin Definitions (避開 Strapping: GPIO 2, 8, 9) ---
+constexpr uint8_t DOUT_PINS[3] = {0, 1, 3};
+constexpr uint8_t SCK_PINS[3]  = {10, 6, 7};
+constexpr uint8_t I2C_SDA      = 4;
+constexpr uint8_t I2C_SCL      = 5;
+constexpr uint8_t MPU_ADDR     = 0x68;
+
+// Calibration state (Step 06 實測後填入各通道 scale_i)
+long  hxOffset[3] = {0, 0, 0};
+float hxScale[3]  = {1.0f, 1.0f, 1.0f}; // 1.0f = 先輸出扣零後原始 counts
+float latestF[3]  = {0.0f, 0.0f, 0.0f};
+long  rawLast[3]  = {0, 0, 0};
+
+int32_t imuBias[6] = {0, 0, 0, 0, 0, 0}; // ax, ay, az(扣 1g), gx, gy, gz
+
+// 讀取單片 HX711 (24-bit signed, Gain 128 = 25 pulses)
+long readHX711Raw(uint8_t ch) {
+  const uint8_t dout = DOUT_PINS[ch];
+  const uint8_t sck  = SCK_PINS[ch];
+  uint32_t value = 0;
+
+  for (uint8_t i = 0; i &lt; 24; ++i) {
+    noInterrupts(); // 確保 SCK HIGH 絕不超過 60 us 休眠門檻
+    digitalWrite(sck, HIGH);
+    delayMicroseconds(1);
+    value = (value &lt;&lt; 1) | (digitalRead(dout) &amp; 0x1);
+    digitalWrite(sck, LOW);
+    interrupts();
+    delayMicroseconds(1);
+  }
+  // 第 25 個脈波設定下次轉換為 Channel A, Gain 128
+  noInterrupts();
+  digitalWrite(sck, HIGH);
+  delayMicroseconds(1);
+  digitalWrite(sck, LOW);
+  interrupts();
+
+  if (value &amp; 0x800000UL) value |= 0xFF000000UL; // 24-bit 二補數符號擴展
+  return static_cast&lt;long&gt;(value);
+}
+
+bool initMPU6050() {
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x6B); // PWR_MGMT_1
+  Wire.write(0x00); // 解除休眠
+  if (Wire.endTransmission() != 0) return false;
+
+  // 設定加速度計 ±4g (0x08 -> 8192 LSB/g)、陀螺儀 ±500 dps (0x08)
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x1C);
+  Wire.write(0x08);
+  Wire.endTransmission();
+
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x1B);
+  Wire.write(0x08);
+  return (Wire.endTransmission() == 0);
+}
+
+bool readMPU6050(int16_t out[6]) {
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x3B); // ACCEL_XOUT_H
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom(MPU_ADDR, static_cast&lt;uint8_t&gt;(14)) != 14) return false;
+
+  out[0] = (Wire.read() &lt;&lt; 8) | Wire.read(); // ax
+  out[1] = (Wire.read() &lt;&lt; 8) | Wire.read(); // ay
+  out[2] = (Wire.read() &lt;&lt; 8) | Wire.read(); // az
+  Wire.read(); Wire.read();                  // skip temp
+  out[3] = (Wire.read() &lt;&lt; 8) | Wire.read(); // gx
+  out[4] = (Wire.read() &lt;&lt; 8) | Wire.read(); // gy
+  out[5] = (Wire.read() &lt;&lt; 8) | Wire.read(); // gz
+  return true;
+}
+
+void tareLoadCells() {
+  for (uint8_t c = 0; c &lt; 3; ++c) hxOffset[c] = rawLast[c];
+}
+
+void zeroIMU() {
+  int64_t sum[6] = {0};
+  int valid = 0;
+  for (int i = 0; i &lt; 50; ++i) {
+    int16_t s[6];
+    if (readMPU6050(s)) {
+      for (int k = 0; k &lt; 6; ++k) sum[k] += s[k];
+      ++valid;
+    }
+    delay(5);
+  }
+  if (valid &gt; 0) {
+    for (int k = 0; k &lt; 6; ++k) imuBias[k] = sum[k] / valid;
+    imuBias[2] -= 8192; // ±4g 模式下靜止水平朝上 az 應保留 +1g (8192 LSB)
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  for (uint8_t c = 0; c &lt; 3; ++c) {
+    pinMode(DOUT_PINS[c], INPUT);
+    pinMode(SCK_PINS[c], OUTPUT);
+    digitalWrite(SCK_PINS[c], LOW);
+  }
+  Wire.begin(I2C_SDA, I2C_SCL);
+  Wire.setClock(400000);
+  Wire.setTimeOut(20); // 防止印章線材瞬斷卡死主迴圈
+  initMPU6050();
+}
+
+void loop() {
+  // 1. 處理下行單字元指令 ('T' = Tare, 'Z' = IMU Zero)
+  while (Serial.available() &gt; 0) {
+    const char cmd = Serial.read();
+    if (cmd == 'T' || cmd == 't') tareLoadCells();
+    if (cmd == 'Z' || cmd == 'z') zeroIMU();
+  }
+
+  // 2. 非阻塞檢查三路 HX711：哪一路 DOUT 變 LOW 就立刻讀取並更新快取
+  bool anyHXUpdated = false;
+  for (uint8_t c = 0; c &lt; 3; ++c) {
+    if (digitalRead(DOUT_PINS[c]) == LOW) {
+      rawLast[c] = readHX711Raw(c);
+      latestF[c] = (rawLast[c] - hxOffset[c]) / hxScale[c];
+      anyHXUpdated = true;
+    }
+  }
+
+  // 3. 以固定節拍（Phase 1: 20 ms / 50 Hz 封包，Phase 2 可調至 12 ms / 83 Hz）輸出最新快照
+  static uint32_t lastTxMs = 0;
+  const uint32_t now = millis();
+  if (now - lastTxMs &gt;= 20 || anyHXUpdated) {
+    if (now - lastTxMs &lt; 10) return; // 節流避免塞滿緩衝區
+    lastTxMs = now;
+
+    int16_t imu[6] = {0};
+    if (!readMPU6050(imu)) {
+      initMPU6050(); // I2C 斷線自動重連，不中斷荷重元串流
+    }
+
+    Serial.printf("%lu,%.2f,%.2f,%.2f,%ld,%ld,%ld,%ld,%ld,%ld\n",
+      static_cast&lt;unsigned long&gt;(now),
+      latestF[0], latestF[1], latestF[2],
+      static_cast&lt;long&gt;(imu[0] - imuBias[0]),
+      static_cast&lt;long&gt;(imu[1] - imuBias[1]),
+      static_cast&lt;long&gt;(imu[2] - imuBias[2]),
+      static_cast&lt;long&gt;(imu[3] - imuBias[3]),
+      static_cast&lt;long&gt;(imu[4] - imuBias[4]),
+      static_cast&lt;long&gt;(imu[5] - imuBias[5]));
+  }
+}</code></pre>
+        </figure>
+
+        <details class="troubleshoot">
+          <summary>排錯提示：上傳韌體時出現「Failed to connect to ESP32-C3」？</summary>
+          <div class="troubleshoot-body">
+            <p>按住 ESP32-C3 SuperMini 板上的 <code>BOOT</code> 小按鈕（即 GPIO 9）不放，點一下 <code>RST</code> 鍵後放開 <code>RST</code>，最後再放開 <code>BOOT</code>，即可強制進入原廠 USB 燒錄模式。首次燒錄成功並開啟 <code>USB CDC On Boot</code> 後，後續通常可直接自動重置上傳。</p>
+          </div>
+        </details>
+
+        <div class="verify-box">
+          <span class="verify-title">驗收檢查點（Pass Criteria）</span>
+          <ul class="check-list">
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s5-stream"><span>開啟 Serial Monitor（<code>115200</code> baud）可見穩定連續的 10 欄 CSV 輸出。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s5-sign"><span>分別用手指輕壓 P1、P2、P3 三角，對應的 <code>f1</code>、<code>f2</code>、<code>f3</code> 均為<strong>正向增加</strong>（若某路變負，對調該路綠／白線或在 <code>hxScale</code> 加負號）。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s5-cmd"><span>在序列視窗傳送 <code>T</code> 後三路力道立即歸零；平放印章傳送 <code>Z</code> 後 <code>ax, ay ≈ 0</code>、<code>az ≈ +8192</code>。</span></label>
+            </li>
+          </ul>
+        </div>
+      </article>
+
+      <!-- ================================================================
+           STEP 06: Weight Calibration & CoP Grid Verification
+           ================================================================ -->
+      <article class="step-card" id="step-06">
+        <div class="step-meta">
+          <span class="step-badge">STEP 06</span>
+          <span class="phase-tag">Phase 1 · 感測器定量校正</span>
+          <span class="owner-tag">主責：原禎、符智、中豪</span>
+        </div>
+        <h2>砝碼校正、施力中心格點誤差與傾角交叉驗證</h2>
+        <p class="step-goal">
+          求得三顆荷重元各自的比例係數 <code>hxScale[i]</code>（counts/gram 或 counts/N），驗證平面格點 CoP 定位誤差，並確認傾角向量與 CoP 偏移方向一致。
+        </p>
+
+        <div class="why-box">
+          <span class="why-title">原理與目的（Why This Step Matters）</span>
+          <ul>
+            <li><strong>為何三顆荷重元必須個別校正 <code>hxScale[i]</code>？</strong> 即使同型號荷重元，應變規靈敏度係數（Gauge Factor）與 HX711 增益仍有 1–5% 個體差異。若共用同一個比例常數，正中心施壓時算出來的 CoP <code>(x<sub>c</sub>, y<sub>c</sub>)</code> 也會偏離原點 <code>(0, 0)</code>。</li>
+            <li><strong>空載門檻保護（<code>F &gt; F<sub>th</sub></code>）</strong>：施力中心公式分母為總力 <code>F = F<sub>1</sub> + F<sub>2</sub> + F<sub>3</sub></code>。當印章尚未接觸印台（<code>F ≈ 0</code>）時，微小電子雜訊除以零會讓 <code>(x<sub>c</sub>, y<sub>c</sub>)</code> 亂跳至數公尺外，因此必須設定門檻（例如 <code>F<sub>th</sub> = 300 gf</code>）才啟用 CoP 計算。</li>
+            <li><strong>數值穩定的 <code>atan2</code> 傾角公式</strong>：使用 <code>atan2(a<sub>y</sub>, √(a<sub>x</sub>² + a<sub>z</sub>²))</code> 取代單純 <code>atan(a<sub>y</sub> / a<sub>z</sub>)</code>，避免印章側放（<code>a<sub>z</sub> → 0</code>）時發生除零溢位。</li>
+          </ul>
+        </div>
+
+        <div class="formula-block">
+          F = F1 + F2 + F3<br>
+          xc = (F1*x1 + F2*x2 + F3*x3) / F,&nbsp;&nbsp;yc = (F1*y1 + F2*y2 + F3*y3) / F&nbsp;&nbsp;&nbsp;[僅當 F &gt; 300 gf]<br>
+          θx = atan2(ay, sqrt(ax² + az²)),&nbsp;&nbsp;θy = atan2(-ax, sqrt(ay² + az²)),&nbsp;&nbsp;θ_total = acos(az / norm(a))
+        </div>
+
+        <h3>實作步驟</h3>
+        <ol>
+          <li><strong>三路獨立單點／多點線性校正</strong>：先令 <code>hxScale = {1, 1, 1}</code> 並送 <code>T</code> 歸零。將已知重量標準砝碼（例如 <code>500 g</code>、<code>1000 g</code>、<code>2000 g</code>，或經電子秤確認的水瓶）<strong>正對單一頂點 <code>P<sub>i</sub></code></strong> 放置（或拆下上板逐顆直壓），記錄 <code>Δcounts<sub>i</sub> / m</code> 作為 <code>hxScale[i]</code>，並檢查 <code>R² &gt; 0.999</code>。</li>
+          <li><strong>施力中心（CoP）格點誤差實驗</strong>：鎖回上板，在印台上覆蓋方格紙（以重心為 <code>(0, 0)</code>，每 <code>10 mm</code> 標記測試點，涵蓋印面範圍 <code>±25 mm</code>）。以圓頭頂桿垂直對準各格點下壓砝碼，記錄實測 <code>(x<sub>c</sub>, y<sub>c</sub>)</code> 與真實格點座標之均方根誤差（RMSE，目標 <code>&lt; 2.5 mm</code>）。</li>
+          <li><strong>雙感測器方向交叉驗證</strong>：將印章正面朝 <code>+Y</code> 對準中心下壓，分別刻意朝「前（+Y）、後（-Y）、左（-X）、右（+X）」微傾蓋印，確認傾角投影向量與 CoP 偏移向量落在同一象限（餘弦相似度 <code>&gt; 0.85</code>）。</li>
+        </ol>
+
+        <div class="verify-box">
+          <span class="verify-title">驗收檢查點（Pass Criteria）</span>
+          <ul class="check-list">
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s6-scale"><span>三路 <code>hxScale[0..2]</code> 已寫入設定，放置 1 kg 砝碼於任意位置時總力 <code>F</code> 誤差 <code>&lt; ±2%</code>。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s6-grid"><span>印面範圍內 9 點以上 CoP 格點測試完成，中心點偏移 <code>&lt; 1.5 mm</code>。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s6-cross"><span>前後左右四向傾斜測試中，MPU6050 傾角方向與 CoP 偏移方向完全一致（無正負號顛倒）。</span></label>
+            </li>
+          </ul>
+        </div>
+      </article>
+
+      <!-- ================================================================
+           STEP 07: Interactive Museum Web App & Local Server
+           ================================================================ -->
+      <article class="step-card" id="step-07">
+        <div class="step-meta">
+          <span class="step-badge">STEP 07</span>
+          <span class="phase-tag">Phase 1 · 前端導覽與紀錄介面</span>
+          <span class="owner-tag">主責：愷恒、中豪</span>
+        </div>
+        <h2>互動導覽網頁、Mock 回放與實驗 CSV 匯出</h2>
+        <p class="step-goal">
+          於 <code>web/</code> 建立觀眾導覽與實驗紀錄前端：整合本地故宮圖資、Web Serial 連線、按壓狀態機、方向性虛擬印文渲染與一鍵匯出試驗 CSV。
+        </p>
+
+        <div class="why-box">
+          <span class="why-title">原理與目的（Why This Step Matters）</span>
+          <ul>
+            <li><strong>為何禁止用 <code>file://</code> 直接點開 HTML？</strong> 瀏覽器安全模型規定 Web Serial API（<code>navigator.serial</code>）僅在安全來源（<code>http://localhost</code> 或 <code>https://</code>）下開放；直接雙擊檔案開啟時 API 會直接不存在。</li>
+            <li><strong>為何故宮書畫圖檔必須下載到 <code>web/assets/</code>？</strong> 若直接引用外部網域圖片繪製到 HTML5 <code>&lt;canvas&gt;</code> 上再做像素合成，會觸發瀏覽器跨來源污染（Tainted Canvas CORS Error），且展示現場網路不穩時會破圖。</li>
+            <li><strong>按壓狀態機與 Mock 模式</strong>：以 <code>IDLE → PRESSING → HOLD/PEAK → RELEASE</code> 自動偵測單次下印（例如 <code>F &gt; 0.3 kgf</code> 進入 <code>PRESSING</code>，回落至 <code>&lt; 0.15 kgf</code> 結算一次蓋印並觸發書畫渲染），並於 <code>IDLE</code> 期間慢速追蹤零點漂移。實作 <strong>CSV 回放／滑桿模擬模式</strong> 可讓愷恒不必等硬體就能獨立開發視覺與導覽流程。</li>
+          </ul>
+        </div>
+
+        <h3>本地啟動與測試指令</h3>
+        <figure class="code-figure copyable">
+          <div class="code-header">
+            <figcaption id="srv-code-caption">終端機啟動 web/ 本地開發伺服器（Chrome / Edge 開啟）</figcaption>
+            <span class="copy">
+              <button type="button" class="copy-button" command="--copy" commandfor="srv-snippet" aria-label="複製本地伺服器啟動指令">
+                <span class="icon" aria-hidden="true"></span>
+                <span>複製</span>
+              </button>
+              <span class="tip" role="status"></span>
+            </span>
+          </div>
+          <pre role="region" aria-labelledby="srv-code-caption" tabindex="0"><code id="srv-snippet"># 於專案根目錄 imprint-guide/ 執行：
+python3 -m http.server 8000 --directory web
+
+# 接著使用 Chrome 或 Edge 開啟：
+# http://localhost:8000</code></pre>
+        </figure>
+
+        <h3>方向性虛擬印文渲染邏輯（Canvas 2D）</h3>
+        <p>
+          結算單次蓋印事件時，取峰值附近穩態視窗之 <code>(F<sub>peak</sub>, x<sub>c</sub>, y<sub>c</sub>, θ<sub>x</sub>, θ<sub>y</sub>, t<sub>hold</sub>)</code>：利用 <code>(x<sub>c</sub>, y<sub>c</sub>)</code> 建立印面上的線性壓力梯度場 <code>p(u, v)</code>，疊加宣紙紋理雜訊遮罩（Perlin / 預製紙紋 Alpha Map）。受力飽滿側呈現濃郁硃砂紅，受力不足側自然斷筆露白，直接視覺化三點荷重元與 IMU 的空間感測價值。
+        </p>
+
+        <div class="verify-box">
+          <span class="verify-title">驗收檢查點（Pass Criteria）</span>
+          <ul class="check-list">
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s7-local"><span>故宮 Open Data 書畫圖資與流傳故事 JSON 已打包於 <code>web/assets/</code> 並標註 CC-BY 4.0 出處，拔除網路線仍可完整運作。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s7-mock"><span>未插硬體時可透過 Mock／CSV 回放模式完整測試導覽流程與偏向缺墨渲染效果。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s7-csv"><span>網頁具備試驗編號輸入框（如 <code>S01_T03</code>）與「下載本次 CSV」按鈕，方便對照實體紙卡編號。</span></label>
+            </li>
+          </ul>
+        </div>
+      </article>
+
+      <!-- ================================================================
+           STEP 08: Offline Ground Truth CV & Regression Model
+           ================================================================ -->
+      <article class="step-card" id="step-08">
+        <div class="step-meta">
+          <span class="step-badge">STEP 08</span>
+          <span class="phase-tag">Phase 1 → 2 · 影像標準答案與建模</span>
+          <span class="owner-tag">主責：符智</span>
+        </div>
+        <h2>離線印文色度分割 Ground Truth 與品質迴歸模型</h2>
+        <p class="step-goal">
+          於 <code>analysis/</code> 撰寫 Python 腳本：將手機拍攝的紙上真實印文經四角定位透視校正與色度分割後，對齊理想模板算出實際完整度 <code>C</code>，並與感測特徵建立迴歸模型。
+        </p>
+
+        <div class="why-box">
+          <span class="why-title">原理與目的（Why This Step Matters）</span>
+          <ul>
+            <li><strong>為何絕對不能直接對 RGB 的 <code>R</code> 通道做二值化？</strong> 白色宣紙反射所有波長色光（<code>R≈245, G≈242, B≈235</code>），而硃砂紅墨吸收綠藍光（<code>R≈200, G≈35, B≈35</code>）。直接對 <code>R</code> 通道切門檻會把白紙誤判成紅墨！改用 <strong>CIE Lab 的 <code>a*</code>（紅綠軸）</strong> 或色度差 <code>R - max(G, B)</code>，可在不同室內光線與陰影下乾淨分離硃砂印泥與紙底。</li>
+            <li><strong>為何要與「理想標準印文模板（Golden Mask）」對齊比對？</strong> 若只算紅色像素總面積，過度重壓或晃動造成的「溢墨／糊印」反而會讓紅像素變多，使模型誤以為越糊分數越高。對齊標準模板後同時計算覆蓋率（Recall）與交集比（IoU），才能正確懲罰缺筆與溢墨。</li>
+            <li><strong>控制「沾印泥量」干擾變因</strong>：印泥殘留量對印文完整度影響極大。實驗收案時必須固定「每次下印前垂直輕拍印泥盒 3 下」並隨機化施力條件順序；建模時注意 <code>F<sub>peak</sub></code> 具飽和特性且 <code>d</code> 與 <code>θ</code> 共線，宜採用 Logistic / 截斷非線性或 Ridge 正則化迴歸。</li>
+          </ul>
+        </div>
+
+        <figure class="code-figure copyable">
+          <div class="code-header">
+            <figcaption id="cv-code-caption">analysis/extract_completeness.py — 色度分割核心邏輯片段（OpenCV）</figcaption>
+            <span class="copy">
+              <button type="button" class="copy-button" command="--copy" commandfor="cv-snippet" aria-label="複製 Python 色度分割程式碼">
+                <span class="icon" aria-hidden="true"></span>
+                <span>複製</span>
+              </button>
+              <span class="tip" role="status"></span>
+            </span>
+          </div>
+          <pre role="region" aria-labelledby="cv-code-caption" tabindex="0"><code id="cv-snippet">import cv2
+import numpy as np
+
+def segment_cinnabar_ink(warped_bgr: np.ndarray) -&gt; np.ndarray:
+    """從透視校正後的印卡 ROI 分割硃砂紅墨（不受白紙高亮度干擾）。"""
+    lab = cv2.cvtColor(warped_bgr, cv2.COLOR_BGR2LAB)
+    a_channel = lab[:, :, 1]  # OpenCV Lab 中 128 為中性灰，數值越大越紅
+    # 結合 Otsu 或固定色度門檻（建議先以 5 張樣本確認門檻，通常約 145~155）
+    _, ink_mask = cv2.threshold(a_channel, 148, 255, cv2.THRESH_BINARY)
+    return ink_mask
+
+def compute_metrics(ink_mask: np.ndarray, golden_mask: np.ndarray) -&gt; dict:
+    """與對齊後之滿分標準印文模板比對 Recall（筆畫覆蓋率）與 IoU（含溢墨懲罰）。"""
+    ink = ink_mask &gt; 0
+    ref = golden_mask &gt; 0
+    inter = np.logical_and(ink, ref).sum()
+    union = np.logical_or(ink, ref).sum()
+    return {
+        "recall_completeness": float(inter / max(ref.sum(), 1)),
+        "iou_quality": float(inter / max(union, 1)),
+    }</code></pre>
+        </figure>
+
+        <div class="verify-box">
+          <span class="verify-title">驗收檢查點（Pass Criteria）</span>
+          <ul class="check-list">
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s8-golden"><span>已蓋出一張筆畫清晰飽滿的標準印文，完成透視拉正並存為 <code>golden_mask.png</code>。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s8-lighting"><span>在不同桌面燈光角度拍攝同一張印卡 3 次，計算出的 <code>iou_quality</code> 變異 <code>&lt; 3%</code>。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s8-protocol"><span>已制定受測者標準化沾墨 SOP 與紙卡編號對照表。</span></label>
+            </li>
+          </ul>
+        </div>
+      </article>
+
+      <!-- ================================================================
+           STEP 09: Phase 2 Upgrade — 80 Hz Hardware Mod & Complementary Filter
+           ================================================================ -->
+      <article class="step-card" id="step-09">
+        <div class="step-meta">
+          <span class="step-badge">STEP 09</span>
+          <span class="phase-tag">Phase 2 · 高速取樣與統計實驗</span>
+          <span class="owner-tag">主責：全員協作</span>
+        </div>
+        <h2>Phase 2 升級：HX711 80 Hz 硬體改焊、互補濾波與受測實驗</h2>
+        <p class="step-goal">
+          在 Phase 1 全系統已能穩定跑通並備份後，將 3 片 HX711 取樣率由 10 Hz 提升至 80 Hz，加入陀螺儀互補濾波，並執行熟手／新手與回饋效益統計檢定。
+        </p>
+
+        <div class="why-box">
+          <span class="why-title">原理與目的（Why This Step Matters）</span>
+          <ul>
+            <li><strong>為何要從 10 Hz 升到 80 Hz？</strong> 真人下印的施力上升時間約僅 <code>0.2–0.4 秒</code>。在預設 10 Hz（每 100 ms 一點）下，上升過程只有 2–4 個取樣點，極易漏抓真實峰值力 <code>F<sub>peak</sub></code> 且視覺回饋會有約 100–150 ms 遲滯感。改為 80 Hz（每 12.5 ms 一點）可精細描繪施力波形並將端到端延遲壓在 <code>&lt; 200 ms</code>。</li>
+            <li><strong>HX711 Pin 15 (<code>RATE</code>) 硬體原理</strong>：SOP-16 封裝的第 15 腳 <code>RATE</code> 決定輸出速率：<code>RATE = GND (0)</code> 為 10 Hz、<code>RATE = DVDD (1)</code> 為 80 Hz（代價是單點 RMS 雜訊約上升 <code>√8 ≈ 2.8</code> 倍，對 10 kg 量程仍遠小於數公克，完全可接受）。</li>
+            <li><strong>為何加入陀螺儀互補濾波？</strong> 印章接觸印台瞬間的敲擊震動會在加速度計產生短暫線性衝擊雜訊；互補濾波 <code>θ<sub>k</sub> = α(θ<sub>k−1</sub> + ω·Δt) + (1 − α)θ<sub>acc</sub></code>（如 <code>α = 0.96</code>）結合陀螺儀短期抗震動與加速度計長期不飄移的優點。</li>
+          </ul>
+        </div>
+
+        <div class="callout callout-warn">
+          <strong>改焊安全守則：</strong>SOP-16 腳距僅 <code>1.27 mm</code>，挑起晶片腳位若過熱或硬扳容易扯斷銅箔。動手前請<strong>務必先準備 2–3 片備用 HX711</strong>，並先檢查板背是否已有標示 <code>RATE</code>（<code>10Hz / 80Hz</code>）的 0 Ω 電阻跳線焊盤——若有跳線焊盤直接改焊盤即可，無須挑晶片腳！
+        </div>
+
+        <h3>無跳線綠板之 Pin 15 改焊步驟</h3>
+        <ol>
+          <li><strong>定位腳位</strong>：找到 HX711 晶片圓點缺口（Pin 1），逆時針數到對側倒數第二腳為 <strong>Pin 15 (<code>RATE</code>)</strong>，最後一腳（Pin 1 正對面）即為 <strong>Pin 16 (<code>DVDD</code>)</strong>。</li>
+          <li><strong>斷開 <code>GND</code></strong>：於 Pin 15 塗少量助焊膏，以細尖烙鐵（~330°C）輕觸焊腳外側，同時用細縫衣針尖或尖鑷子由腳底極輕微向上挑起約 <code>0.5 mm</code> 使其脫離焊盤（切勿來回彎折避免金屬疲勞斷腳）。</li>
+          <li><strong>確認開路後橋接至 Pin 16</strong>：先用電錶確認挑起的 Pin 15 對 <code>GND</code> 已不再導通，再將挑起的 Pin 15 以細銅絲或焊錫橋接至隔壁的 Pin 16 (<code>DVDD</code>)。</li>
+          <li><strong>驗證 80 Hz 速率</strong>：上電觀察每秒 HX711 更新次數由 ~10 次躍升至 ~80 次。</li>
+        </ol>
+
+        <div class="verify-box">
+          <span class="verify-title">驗收檢查點（Pass Criteria）</span>
+          <ul class="check-list">
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s9-80hz"><span>3 片 HX711 均穩定跑在 ~80 Hz，且端到端網頁回饋延遲實測 <code>&lt; 200 ms</code>。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s9-filter"><span>互補濾波已啟用，快速下印敲擊瞬間傾角曲線平滑無劇烈尖峰。</span></label>
+            </li>
+            <li class="check-item">
+              <label><input type="checkbox" data-check-id="s9-stats"><span>完成熟手 vs. 新手實驗（<em>t</em>-test）以及「無回饋 → 有即時回饋」前後測進步幅度驗證與模型 <code>R²</code> 評估。</span></label>
+            </li>
+          </ul>
+        </div>
+      </article>
+    </main>
+  </div>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>BME 5014 期末專題 · 第 13 組（蔡愷恒、許原禎、黃符智、闕中豪）</span>
+      <span>本頁為團隊內部組裝與驗證指南（<code>docs/</code>），觀眾互動導覽系統位於 <code>web/</code>。</span>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
