@@ -725,10 +725,10 @@
           <li><strong>CPU Frequency</strong>：<code>160MHz (WiFi)</code>（專案不使用 Wi-Fi/BLE，程式內不初始化無線模組可大幅降低 <code>3V3</code> 電源突波雜訊）</li>
         </ul>
 
-        <h3>2. 最小可運作參考韌體（<code>firmware/imprint_node.ino</code>）</h3>
+        <h3>2. 最小可運作參考韌體（<code>firmware/imprint_node/imprint_node.ino</code>）</h3>
         <figure class="code-figure copyable">
           <div class="code-header">
-            <figcaption id="fw-code-caption">firmware/imprint_node.ino — 獨立 SCK 非阻塞輪詢 + I2C 自動復原</figcaption>
+            <figcaption id="fw-code-caption">firmware/imprint_node/imprint_node.ino — 獨立 SCK 非阻塞輪詢 + I2C 自動復原</figcaption>
             <span class="copy">
               <button type="button" class="copy-button" command="--copy" commandfor="fw-snippet" aria-label="複製 ESP32-C3 參考韌體程式碼">
                 <span class="icon" aria-hidden="true"></span>
@@ -781,6 +781,12 @@ long readHX711Raw(uint8_t ch) {
   return static_cast&lt;long&gt;(value);
 }
 
+int16_t readInt16BE() {
+  const uint8_t hi = static_cast&lt;uint8_t&gt;(Wire.read());
+  const uint8_t lo = static_cast&lt;uint8_t&gt;(Wire.read());
+  return static_cast&lt;int16_t&gt;((static_cast&lt;uint16_t&gt;(hi) &lt;&lt; 8) | lo);
+}
+
 bool initMPU6050() {
   Wire.beginTransmission(MPU_ADDR);
   Wire.write(0x6B); // PWR_MGMT_1
@@ -805,13 +811,13 @@ bool readMPU6050(int16_t out[6]) {
   if (Wire.endTransmission(false) != 0) return false;
   if (Wire.requestFrom(MPU_ADDR, static_cast&lt;uint8_t&gt;(14)) != 14) return false;
 
-  out[0] = (Wire.read() &lt;&lt; 8) | Wire.read(); // ax
-  out[1] = (Wire.read() &lt;&lt; 8) | Wire.read(); // ay
-  out[2] = (Wire.read() &lt;&lt; 8) | Wire.read(); // az
-  Wire.read(); Wire.read();                  // skip temp
-  out[3] = (Wire.read() &lt;&lt; 8) | Wire.read(); // gx
-  out[4] = (Wire.read() &lt;&lt; 8) | Wire.read(); // gy
-  out[5] = (Wire.read() &lt;&lt; 8) | Wire.read(); // gz
+  out[0] = readInt16BE(); // ax
+  out[1] = readInt16BE(); // ay
+  out[2] = readInt16BE(); // az
+  (void)readInt16BE();    // skip temp
+  out[3] = readInt16BE(); // gx
+  out[4] = readInt16BE(); // gy
+  out[5] = readInt16BE(); // gz
   return true;
 }
 
